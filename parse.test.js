@@ -1,0 +1,22 @@
+const assert = require('assert'), { parseLine } = require('./parse.js');
+const now = new Date(2026, 11, 26, 12, 0); // sábado
+const t = (s, title, date, time, extra = {}) => { const r = parseLine(s, now);
+  assert.deepStrictEqual({ title: r.title, date: r.date, time: r.time }, { title, date, time }, s + ' -> ' + JSON.stringify(r));
+  for (const k in extra) assert.deepStrictEqual(r[k], extra[k], s + ' ' + k + ' -> ' + JSON.stringify(r)); };
+t('dentista martes 16h', 'Dentista', '2026-12-29', '16:00');
+t('comprar flores', 'Comprar flores', null, null);
+t('llamar a mamá mañana a las 10', 'Llamar a mamá', '2026-12-27', '10:00');
+t('gym lunes y jueves 7:00', 'Gym', '2026-12-26', '07:00', { rep: [1, 4] });
+t('caminar cada día 18h 30 min', 'Caminar', '2026-12-26', '18:00', { rep: [0,1,2,3,4,5,6], dur: 30 });
+t('estudiar 2h', 'Estudiar', null, null, { dur: 120 });
+t('cena 14/2 21:00', 'Cena', '2027-02-14', '21:00');
+t('examen el 3 de enero a las 9 y media', 'Examen', '2027-01-03', '09:30');
+t('café a las 5', 'Café', '2026-12-26', '17:00');
+t('correr sábado 9:00', 'Correr', '2027-01-02', '09:00');
+t('reunión mañana a las 8 de la mañana', 'Reunión', '2026-12-27', '08:00');
+t('clase de chino todos los miércoles a las 6 de la tarde', 'Clase de chino', '2026-12-26', '18:00', { rep: [3] });
+t('trabajo de lunes a viernes 9:00 durante 8h', 'Trabajo', '2026-12-26', '09:00', { rep: [1,2,3,4,5], dur: 480 });
+t('pagar 31/2', 'Pagar 31/2', null, null);
+t('comprar 25:80', 'Comprar 25:80', null, null);
+t('cine 8 pm', 'Cine', '2026-12-26', '20:00');
+console.log('parser ok');
