@@ -1,6 +1,7 @@
 {
 /* Datos: un documento por cosa en la colección "p".
-   cfg · d-FECHA día · t-ID tarea · n-ID nota · v-ID vídeo · m-ID dinero · c-ID palabra · w-LUNES repaso semanal */
+   cfg · d-FECHA día · t-ID tarea · w-LUNES repaso semanal.
+   n-, v-, m- y c- son de la primera versión (notas, vídeos, dinero, chino): ya no se muestran, pero se conservan en la copia. */
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -11,19 +12,16 @@ const today = () => iso(new Date());
 const monday = s => addDays(s, -((toDate(s).getDay() + 6) % 7));
 const diff = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
 const fmt = (s, o) => toDate(s).toLocaleDateString('es-ES', o);
-const eur = v => num(v).toLocaleString('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 2 });
 const DN = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
 const AREAS = ['Cuerpo', 'Mente', 'Trabajo', 'Dinero', 'Pareja', 'Familia', 'Diversión', 'Crecer'];
-const STAGES = ['Idea', 'Guion', 'Grabar', 'Montar', 'Publicado'];
 const FOCUS = ['Estudiar', 'Chino', 'YouTube', 'Leer'];
-const BOX = [0, 1, 3, 7, 14, 30, 60]; // días hasta el próximo repaso
-const BASIC = '我|wǒ|yo;你|nǐ|tú;好|hǎo|bien, bueno;是|shì|ser;不|bù|no;有|yǒu|tener, haber;人|rén|persona;中国|Zhōngguó|China;谢谢|xièxie|gracias;再见|zàijiàn|adiós;水|shuǐ|agua;吃|chī|comer;喝|hē|beber;看|kàn|mirar, leer;书|shū|libro;学习|xuéxí|estudiar;今天|jīntiān|hoy;明天|míngtiān|mañana;朋友|péngyou|amigo;多少|duōshao|cuánto';
-const T0 = { water: 8, sleep: 8, move: 30, pages: 20 };
+const COLORS = [['Naranja', '#ff7a2a'], ['Amarillo', '#ffd23f'], ['Verde', '#4ccf7c'], ['Turquesa', '#35c9d8'], ['Azul', '#5f8dff'], ['Morado', '#b57bff'], ['Rosa', '#ff6fa8'], ['Lima', '#b6e34a'], ['Rojo', '#ff4b4b'], ['Blanco', '#f3e9e2']];
+const T0 = { water: 8, sleep: 8, pages: 20 };
 
 /* ---------- almacén ---------- */
 const S = {}, pend = {}, busy = {};
 let col = null, ready = false;
-const cfg = () => ({ name: '', goals: [], habits: [], quits: [], wheel: {}, yt: {}, book: '', ...S.cfg, targets: { ...T0, ...S.cfg?.targets } });
+const cfg = () => ({ name: '', goals: [], habits: [], quits: [], channels: [], wheel: {}, book: '', ...S.cfg, targets: { ...T0, ...S.cfg?.targets } });
 const day = d => S['d-' + d] || {};
 const list = p => Object.keys(S).filter(k => k.startsWith(p + '-')).map(k => ({ id: k, ...S[k] }));
 const status = t => { $('#st').textContent = t; };
@@ -57,11 +55,13 @@ function remove(id, label) { const old = S[id]; put(id, null); draw(); toast(lab
 /* ---------- cálculos ---------- */
 const occ = d => list('t').filter(t => t.date && (t.rep?.length ? t.date <= d && t.rep.includes(toDate(d).getDay()) && !t.skip?.[d] : t.date === d))
   .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+const isPri = t => t.ord != null && !t.rep?.length;
+const pri = d => list('t').filter(t => t.date === d && isPri(t)).sort((a, b) => a.ord - b.ord);
+const color = h => COLORS[num(h.c) % COLORS.length][1];
 const isDone = (t, d) => t.rep?.length ? !!t.doneOn?.[d] : !!t.done;
 function score(d) {
   const D = day(d); let all = 0, ok = 0;
   for (const h of cfg().habits) { const y = !!D.hab?.[h.id]; if (y || (h.per >= 7 && (h.from || '') <= d)) { all++; ok += y; } }
-  for (const x of D.top || []) if (x?.t) { all++; ok += !!x.d; }
   for (const t of occ(d)) { all++; ok += isDone(t, d); }
   return all ? Math.round(ok / all * 100) : 0;
 }
@@ -74,43 +74,56 @@ function streak(h) {
   return n + ' sem';
 }
 const weights = () => list('d').filter(x => num(x.weight) > 0).map(x => ({ d: x.id.slice(2), w: num(x.weight) })).sort((a, b) => a.d < b.d ? -1 : 1);
-const income = y => list('m').filter(x => (x.date || '').startsWith(y) && num(x.amount) > 0 && x.yt).reduce((s, x) => s + num(x.amount), 0);
 const goalPct = g => {
   if (g.kind === 'peso' && num(g.target)) { const w = weights(); if (w.length) { const a = num(g.start) || w[0].w, z = w[w.length - 1].w, span = a - num(g.target); return span ? clamp(Math.round((a - z) / span * 100), 0, 100) : 100; } return 0; }
-  if (g.kind === 'dinero' && num(g.target)) return clamp(Math.round(income('2027') / num(g.target) * 100), 0, 100);
   const s = g.steps || []; return s.length ? Math.round(s.filter(x => x.d).length / s.length * 100) : 0;
 };
-let again = []; // palabras falladas hoy: van al final de la cola
-const due = () => list('c').filter(c => (c.due || '') <= today()).sort((a, b) => again.indexOf(a.id) - again.indexOf(b.id) || (a.due || '').localeCompare(b.due || ''));
+// Color fijo por hábito, y las prioridades de la primera versión pasan a ser tareas ordenables.
+function upgrade() {
+  const hs = S.cfg?.habits || [];
+  if (hs.some(h => h.c == null)) { const used = hs.map(h => h.c); setCfg({ habits: hs.map(h => { if (h.c != null) return h; let c = COLORS.findIndex((_, i) => !used.includes(i)); if (c < 0) c = 0; used.push(c); return { ...h, c }; }) }); }
+  for (const x of list('d')) if (x.top) {
+    const d = x.id.slice(2), { top, ...rest } = S[x.id];
+    top.forEach((p, i) => { if (p?.t) put(`t-top-${d}-${i}`, { title: p.t, date: d, time: null, dur: 60, rep: null, done: !!p.d, ord: i }); });
+    put(x.id, rest);
+  }
+}
 
 /* ---------- vistas ---------- */
-let view = 'hoy', cur = today(), wk = monday(cur), year = Math.max(2027, new Date().getFullYear()), flip = false, note = null;
+let view = 'hoy', cur = today(), wk = monday(cur), year = Math.max(2027, new Date().getFullYear()), month = cur.slice(0, 7), only = null;
 const draft = {};
-const VIEWS = { hoy: ['Hoy', 'M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8'], semana: ['Semana', 'M4 6h16v14H4zM4 10h16M8 3v4m8-4v4'], objetivos: ['2027', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 5a4 4 0 1 0 0 8 4 4 0 0 0 0-8'], youtube: ['YouTube', 'M3 6h18v12H3zM10 9.5v5l4.5-2.5z'], chino: ['Chino', 'M4 6h10M9 4v2m3 0c-1 5-4 8-8 10M6 9c1 3 4 5 7 6m0 5 4-10 4 10m-7-3h6'], notas: ['Notas', 'M6 3h9l4 4v14H6zM9 11h7M9 15h7'] };
+const VIEWS = { hoy: ['Hoy', 'M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8'], semana: ['Semana', 'M4 6h16v14H4zM4 10h16M8 3v4m8-4v4'], calendario: ['Calendario', 'M7 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6m10 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6M7 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6m10 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6'], objetivos: ['2027', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 5a4 4 0 1 0 0 8 4 4 0 0 0 0-8'], youtube: ['YouTube', 'M3 6h18v12H3zM10 9.5v5l4.5-2.5z'] };
 const btn = (a, label, o = '', cls = '') => `<button class="${cls}" data-a="${a}" ${o}>${label}</button>`;
 const ck = (a, on, o, name) => `<button class="ck" data-a="${a}" aria-pressed="${!!on}" ${o} aria-label="${esc(name)}"></button>`;
 const card = (area, title, side, body, cls = '') => `<section class="card ${cls}" style="grid-area:${area}"><div class="hd"><h2>${title}</h2>${side ? `<span>${side}</span>` : ''}</div>${body}</section>`;
 const bar = p => `<div class="bar"><i style="width:${clamp(num(p), 0, 100)}%"></i></div>`;
 const taskRow = (t, d) => `<div class="row ${isDone(t, d) ? 'done' : ''}">${ck('tdone', isDone(t, d), `data-id="${t.id}" data-d="${d}"`, t.title)}<button class="link t" data-a="task" data-id="${t.id}" data-d="${d}">${esc(t.title)}</button><span class="mut">${esc(t.time || '')}</span></div>`;
 
+const priList = (d, empty) => { const xs = pri(d); return xs.length ? `<div class="sort" data-day="${d}">${xs.map((t, i) => `<div class="pr ${isDone(t, d) ? 'done' : ''} ${i < 3 ? 'big3' : ''}" data-id="${t.id}">${ck('tdone', isDone(t, d), `data-id="${t.id}" data-d="${d}"`, t.title)}<button class="link t" data-a="task" data-id="${t.id}" data-d="${d}">${esc(t.title)}${t.time ? ` <span class="mut">${esc(t.time)}</span>` : ''}</button><button class="grip" data-sort="${t.id}" aria-label="Ordenar ${esc(t.title)}: arrastra o usa las flechas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14"/></svg></button></div>`).join('')}</div>` : `<p class="empty">${empty}</p>`; };
+// Círculo del día: una porción por hábito, pintada de su color si se hizo.
+function pie(d) {
+  const hs = only ? cfg().habits.filter(h => h.id === only) : cfg().habits, H = day(d).hab || {}, k = 100 / (hs.length || 1);
+  const done = hs.filter(h => H[h.id]);
+  return { n: done.length, all: hs.length, names: done.map(h => h.name).join(', '), bg: done.length ? `conic-gradient(${hs.map((h, i) => `${H[h.id] ? color(h) : '#33251f'} ${i * k}% ${(i + 1) * k}%`).join(',')})` : '#271b17' };
+}
+
 const V = {
   hoy() {
     const c = cfg(), D = day(cur), T = c.targets, p = score(cur), left = diff(cur, '2027-01-01'), t = today();
-    const yday = Math.max(0, diff('2027-01-01', cur) + 1), top = [0, 1, 2].map(i => D.top?.[i] || {});
-    const ev = occ(cur), loose = list('t').filter(x => !x.date && !x.done);
+    const yday = Math.max(0, diff('2027-01-01', cur) + 1), tm1 = addDays(cur, 1), ps = pri(cur);
+    const ev = occ(cur).filter(x => !isPri(x)), loose = list('t').filter(x => !x.date && !x.done);
     const sl = [6, 5, 4, 3, 2, 1, 0].map(i => addDays(cur, -i)), had = sl.map(d => num(day(d).sleep)).filter(Boolean);
     const w = weights(), g0 = c.goals.find(g => g.kind === 'peso'), last = w[w.length - 1];
     return `<div class="today">
-<section class="card hot her" style="grid-area:her"><div class="row"><div><p class="mut">${esc(c.name ? (cur === t ? 'Hola, ' + c.name : c.name) : cur === t ? 'Hoy' : 'Otro día')}, ${fmt(cur, { weekday: 'long' })}</p><h1>${fmt(cur, { day: 'numeric', month: 'short' })}</h1></div><div class="ring" style="--p:${p}" role="img" aria-label="${p}% del día hecho"><b>${p}%</b></div></div>
+<section class="card bub her" style="grid-area:her"><div class="row"><div><p class="mut">${esc(c.name ? (cur === t ? 'Hola, ' + c.name : c.name) : cur === t ? 'Hoy' : 'Otro día')}, ${fmt(cur, { weekday: 'long' })}</p><h1>${fmt(cur, { day: 'numeric', month: 'short' })}</h1></div><div class="ring" style="--p:${p}" role="img" aria-label="${p}% del día hecho"><b>${p}%</b></div></div>
 <p class="end">${left > 0 ? `Faltan ${left} ${left === 1 ? 'día' : 'días'} para 2027` : `Día ${yday} de 365`}</p>${bar(yday / 3.65)}
 <div class="row">${btn('move', '‹', 'data-n="-1" aria-label="Día anterior"', 'sq')}${btn('move', 'Hoy', 'data-n="0"')}${btn('move', '›', 'data-n="1" aria-label="Día siguiente"', 'sq')}</div></section>
-${card('dmp', 'Vacía la cabeza', 'una cosa por línea', `<textarea id="dump" aria-label="Vacía la cabeza" placeholder="dentista martes 16h&#10;gym lunes y jueves 19:00&#10;comprar flores"></textarea><div class="row wrap">${mic ? btn('mic', listening ? 'Parar' : 'Dictar', `aria-pressed="${listening}"`) : ''}<span class="mut t">Entiende días, fechas y horas.</span>${btn('dump', 'Ordenar', '', 'pri')}</div>`)}
-${card('top', 'Mis 3 prioridades', top.filter(x => x.d && x.t).length + '/3', top.map((x, i) => `<div class="row ${x.d ? 'done' : ''}">${ck('top', x.d, `data-i="${i}"`, 'Prioridad ' + (i + 1))}<input class="t" id="top${i}" data-save="top.${i}" value="${esc(x.t)}" placeholder="Prioridad ${i + 1}" aria-label="Prioridad ${i + 1}"></div>`).join(''))}
-${card('age', 'Agenda', ev.length ? `${ev.filter(x => isDone(x, cur)).length} de ${ev.length}` : '', `${ev.map(x => taskRow(x, cur)).join('') || '<p class="empty">Nada en la agenda. Escribe algo en «Vacía la cabeza».</p>'}${loose.length ? `<h2 style="margin-top:8px">Sin fecha</h2>${loose.map(x => taskRow(x, cur)).join('')}` : ''}<div class="end">${btn('task', 'Añadir', `data-d="${cur}"`)}</div>`)}
+${card('hab', 'Mis hábitos', btn('habit', 'Añadir', '', 'ghost'), `<div class="habs">${c.habits.map(h => { const m = monday(cur), on = !!D.hab?.[h.id]; return `<div class="hb ${on ? 'on' : ''}" style="--c:${color(h)}"><button class="hit" data-a="hab" data-id="${esc(h.id)}" aria-pressed="${on}"><i class="orb" aria-hidden="true"></i><b>${esc(h.name)}</b><span class="mut">${h.per < 7 ? `${weekCount(h, m)}/${h.per} esta semana` : streak(h) === '0 d' ? 'empieza hoy' : 'racha ' + streak(h)}</span><span class="dots" aria-hidden="true">${[0, 1, 2, 3, 4, 5, 6].map(i => `<i class="${day(addDays(m, i)).hab?.[h.id] ? 'on' : ''}"></i>`).join('')}</span></button><button class="more" data-a="habit" data-id="${esc(h.id)}" aria-label="Editar ${esc(h.name)}">⋯</button></div>`; }).join('') || '<p class="empty">Añade tu primer hábito.</p>'}</div>`)}
+${card('top', 'Mis 3 prioridades', ps.length ? `${ps.filter(x => x.done).length} de ${ps.length}` : '', `${priList(cur, 'Se rellenan solas con lo que escribas la noche antes en «Para mañana».')}${ps.length > 1 ? '<p class="mut">Arrastra ≡ para ordenar. Las 3 primeras son las que cuentan.</p>' : ''}<div class="end">${btn('task', 'Añadir', `data-d="${cur}" data-p="1"`)}</div>`, 'bub')}
+${card('dmp', cur === t ? 'Para mañana' : 'Para el ' + fmt(tm1, { weekday: 'long', day: 'numeric' }), 'una cosa por línea', `<textarea id="dump" aria-label="Para mañana" placeholder="grabar el vídeo&#10;llamar al banco 10:00&#10;comprar flores"></textarea><div class="row wrap">${mic ? btn('mic', listening ? 'Parar' : 'Dictar', `aria-pressed="${listening}"`) : ''}<span class="mut t">Pasan solas a tus prioridades.</span>${btn('dump', 'Guardar', '', 'pri')}</div>${pri(tm1).length ? priList(tm1, '') : ''}`, 'bub')}
+${card('age', 'Agenda', ev.length ? `${ev.filter(x => isDone(x, cur)).length} de ${ev.length}` : '', `${ev.map(x => taskRow(x, cur)).join('') || '<p class="empty">Nada en la agenda. Pulsa Añadir para poner una cita.</p>'}${loose.length ? `<h2 style="margin-top:8px">Sin fecha</h2>${loose.map(x => taskRow(x, cur)).join('')}` : ''}<div class="end">${btn('task', 'Añadir', `data-d="${cur}"`)}</div>`)}
 ${card('wat', 'Agua', '', `<div class="row"><div class="glass"><i style="height:${clamp(num(D.water) / T.water * 100, 0, 100)}%"></i></div><div class="big">${num(D.water)}<small>/${T.water}</small></div></div><div class="row end">${btn('inc', '−', 'data-k="water" data-n="-1" aria-label="Quitar un vaso"', 'sq')}${btn('inc', '+', 'data-k="water" data-n="1" aria-label="Añadir un vaso"', 'sq pri')}</div>`)}
 ${card('slp', 'Sueño', had.length ? 'media ' + (had.reduce((a, b) => a + b, 0) / had.length).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' h' : '', `<div class="row"><div class="big t">${num(D.sleep).toLocaleString('es-ES')}<small> h</small></div>${btn('inc', '−', 'data-k="sleep" data-n="-0.5" aria-label="Media hora menos"', 'sq')}${btn('inc', '+', 'data-k="sleep" data-n="0.5" aria-label="Media hora más"', 'sq pri')}</div><div class="bars end">${sl.map(d => `<div class="${d === cur ? 'on' : ''}"><i style="height:${clamp(num(day(d).sleep) * 7, 0, 76)}%"></i>${DN[toDate(d).getDay()]}</div>`).join('')}</div>`)}
-${card('mov', 'Movimiento', `objetivo ${T.move} min`, `<div class="big">${num(D.move)}<small> min</small></div>${bar(num(D.move) / T.move * 100)}<div class="row end">${btn('inc', '−5', 'data-k="move" data-n="-5"')}${btn('inc', '+5', 'data-k="move" data-n="5"')}${btn('inc', '+15', 'data-k="move" data-n="15"', 'pri')}</div>`)}
-${card('hab', 'Hábitos', btn('habit', 'Añadir', '', 'ghost'), c.habits.map(h => { const m = monday(cur); return `<div class="row">${ck('hab', D.hab?.[h.id], `data-id="${esc(h.id)}"`, h.name)}<button class="link t" data-a="habit" data-id="${esc(h.id)}">${esc(h.name)}${h.per < 7 ? ` <span class="mut">${weekCount(h, m)}/${h.per} esta semana</span>` : ''}</button><span class="dots" aria-hidden="true">${[0, 1, 2, 3, 4, 5, 6].map(i => `<i class="${day(addDays(m, i)).hab?.[h.id] ? 'on' : ''}"></i>`).join('')}</span><span class="stk" title="Racha">${streak(h)}</span></div>`; }).join('') || '<p class="empty">Añade tu primer hábito.</p>')}
 ${card('rea', 'Lectura', '', `<input id="book" data-save="cfg.book" value="${esc(c.book)}" placeholder="¿Qué lees?" aria-label="Libro actual"><div class="big">${num(D.pages)}<small>/${T.pages} pág.</small></div>${bar(num(D.pages) / T.pages * 100)}<div class="row end">${btn('inc', '−', 'data-k="pages" data-n="-1" aria-label="Una página menos"', 'sq')}${btn('inc', '+1', 'data-k="pages" data-n="1"')}${btn('inc', '+5', 'data-k="pages" data-n="5"', 'pri')}</div>`, 'rea')}
 ${card('foc', 'Concentración', `${Object.values(D.focus || {}).reduce((a, b) => a + num(b), 0)} min`, timerHtml())}
 ${card('lin', 'Una línea al día', '', `<textarea id="line" data-save="line" aria-label="Una línea al día" placeholder="¿Qué merece la pena recordar de hoy?">${esc(D.line)}</textarea>${[1, 2, 3].map(i => addDays(cur, -i)).filter(d => day(d).line).slice(0, 2).map(d => `<p class="mut">${fmt(d, { weekday: 'short', day: 'numeric' })}: ${esc(day(d).line)}</p>`).join('')}`)}
@@ -147,30 +160,24 @@ ${allday ? `<div class="dh"></div>${days.map((d, i) => `<div class="dh">${evs[i]
     const c = cfg(), a0 = `${year}-01-01`, n = diff(a0, `${year + 1}-01-01`), t = today(), off = (toDate(a0).getDay() + 6) % 7;
     const wv = a => c.wheel[a] ?? 5, pt = (i, r) => { const g = i / AREAS.length * 2 * Math.PI - Math.PI / 2; return [(160 + Math.cos(g) * r).toFixed(1), (140 + Math.sin(g) * r).toFixed(1)]; };
     const poly = f => AREAS.map((a, i) => pt(i, f(a)).join()).join(' '), low = AREAS.reduce((a, b) => wv(b) < wv(a) ? b : a);
-    return `<div class="vh"><h1>Mis objetivos</h1>${btn('goal', 'Añadir', '', 'pri')}</div><div class="stack"><div class="g3">${c.goals.map((g, i) => `<section class="card ${i ? '' : 'hot'}"><div class="hd"><h2>${esc(g.name)}</h2>${btn('goal', 'Editar', `data-id="${esc(g.id)}"`)}</div><div class="big">${goalPct(g)}%</div>${bar(goalPct(g))}${g.why ? `<p class="mut">${esc(g.why)}</p>` : ''}${['peso', 'dinero'].includes(g.kind) && !num(g.target) ? `<p>${g.kind === 'peso' ? 'Falta tu peso objetivo.' : 'Falta cuánto quieres ganar en 2027.'} Pulsa Editar.</p>` : g.kind === 'dinero' ? `<p>${eur(income('2027'))} de ${eur(g.target)}</p>` : ''}${(g.steps || []).map((s, j) => `<div class="row ${s.d ? 'done' : ''}">${ck('step', s.d, `data-id="${esc(g.id)}" data-i="${j}"`, s.t)}<span class="t">${esc(s.t)}</span></div>`).join('')}</section>`).join('') || '<p class="empty">Todavía no hay objetivos.</p>'}</div>
+    return `<div class="vh"><h1>Mis objetivos</h1>${btn('goal', 'Añadir', '', 'pri')}</div><div class="stack"><div class="g3">${c.goals.map((g, i) => `<section class="card ${i ? '' : 'hot'}"><div class="hd"><h2>${esc(g.name)}</h2>${btn('goal', 'Editar', `data-id="${esc(g.id)}"`)}</div><div class="big">${goalPct(g)}%</div>${bar(goalPct(g))}${g.why ? `<p class="mut">${esc(g.why)}</p>` : ''}${g.kind === 'peso' && !num(g.target) ? '<p>Falta tu peso objetivo. Pulsa Editar.</p>' : ''}${(g.steps || []).map((s, j) => `<div class="row ${s.d ? 'done' : ''}">${ck('step', s.d, `data-id="${esc(g.id)}" data-i="${j}"`, s.t)}<span class="t">${esc(s.t)}</span></div>`).join('')}</section>`).join('') || '<p class="empty">Todavía no hay objetivos.</p>'}</div>
 <section class="card"><div class="hd"><h2>Rueda de la vida</h2><span>${AREAS.every(a => wv(a) === 5) ? 'puntúa cada área del 1 al 10' : `lo más bajo: ${low}`}</span></div><div class="whl"><div>${AREAS.map((a, i) => `<label><span>${a}</span><input type="range" min="1" max="10" value="${num(wv(a))}" id="wh${i}" data-wheel="${a}"><b>${num(wv(a))}</b></label>`).join('')}</div>
 <svg class="rad" viewBox="-20 0 360 280" role="img" aria-label="Rueda de la vida">${[2, 4, 6, 8, 10].map(k => `<polygon points="${poly(() => k * 10)}" fill="none" stroke="#3a2a23"/>`).join('')}<polygon id="radp" points="${poly(a => num(wv(a)) * 10)}" fill="#ff6f1f88" stroke="#ffa75a" stroke-width="2"/>${AREAS.map((a, i) => { const [x, y] = pt(i, 118); return `<text x="${x}" y="${+y + 4}" text-anchor="${Math.abs(x - 160) < 5 ? 'middle' : x > 160 ? 'start' : 'end'}" fill="#fff4ea" font-size="13" ${Math.abs(x - 160) < 5 ? '' : `dx="${x > 160 ? -8 : 8}"`}>${a}</text>`; }).join('')}</svg></div></section>
 <section class="card"><div class="hd"><h2>Mi año, día a día</h2><span class="row">${btn('year', '‹', 'data-n="-1" aria-label="Año anterior"', 'sq')}<b>${year}</b>${btn('year', '›', 'data-n="1" aria-label="Año siguiente"', 'sq')}</span></div><div class="scroll" tabindex="0" aria-label="Mapa del año"><div class="months">${[...Array(12)].map((_, m) => `<span>${new Date(2027, m, 1).toLocaleDateString('es-ES', { month: 'short' })}</span>`).join('')}</div><div class="heat">${'<i class="n"></i>'.repeat(off)}${[...Array(n)].map((_, i) => { const d = addDays(a0, i), s = d > t ? 0 : score(d); return `<i class="${d === t ? 't' : ''}" title="${fmt(d, { day: 'numeric', month: 'long' })}${d > t ? '' : ': ' + s + '%'}" ${s ? `style="background:color-mix(in srgb,#ff6f1f ${20 + s * .8}%,#2c1f1a)"` : ''}></i>`; }).join('')}</div></div><p class="mut">Cuanto más naranja, más cumpliste ese día.</p></section></div>`;
   },
 
+  calendario() {
+    const [y, m] = month.split('-').map(Number), a = `${month}-01`, n = new Date(y, m, 0).getDate(), t = today(), hs = cfg().habits;
+    if (only && !hs.some(h => h.id === only)) only = null;
+    const ds = [...Array(n)].map((_, i) => addDays(a, i)), past = ds.filter(d => d <= t);
+    return `<div class="vh"><h1>${fmt(a, { month: 'long' }).replace(/^./, x => x.toUpperCase())} ${y}</h1>${btn('month', '‹', 'data-n="-1" aria-label="Mes anterior"', 'sq')}${btn('month', 'Hoy', 'data-n="0"')}${btn('month', '›', 'data-n="1" aria-label="Mes siguiente"', 'sq')}</div>
+<section class="card"><div class="cal">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(x => `<span class="mut">${x}</span>`).join('')}${'<span></span>'.repeat((toDate(a).getDay() + 6) % 7)}${ds.map(d => { const p = pie(d); return `<button class="day ${d === t ? 'now' : ''} ${p.n && p.n === p.all ? 'full' : ''}" data-a="open" data-d="${d}" ${d > t ? 'disabled' : ''} aria-label="${fmt(d, { day: 'numeric', month: 'long' })}: ${p.n} de ${p.all}${p.names ? ', ' + esc(p.names) : ''}"><i style="background:${p.bg}"><b>${toDate(d).getDate()}</b></i></button>`; }).join('')}</div></section>
+<section class="card" style="margin-top:12px"><div class="hd"><h2>Cada color es un hábito</h2><span>toca para filtrar</span></div><div class="leg">${hs.map(h => `<button data-a="only" data-id="${esc(h.id)}" aria-pressed="${only === h.id}" style="--c:${color(h)}"><i class="orb" aria-hidden="true"></i><span class="t">${esc(h.name)}</span><b>${past.filter(d => day(d).hab?.[h.id]).length}</b></button>`).join('') || '<p class="empty">Añade hábitos en Hoy.</p>'}</div><p class="mut">El número son los días que lo hiciste este mes. Toca un día para abrirlo y corregirlo.</p></section>`;
+  },
+
   youtube() {
-    const c = cfg(), y = String(year), ms = list('m').filter(x => (x.date || '').startsWith(y)).sort((a, b) => b.date.localeCompare(a.date)), mon = [...Array(12)].map((_, i) => ms.filter(x => +x.date.slice(5, 7) === i + 1 && num(x.amount) > 0).reduce((s, x) => s + num(x.amount), 0)), mx = Math.max(1, ...mon);
-    const sum = f => ms.filter(f).reduce((s, x) => s + num(x.amount), 0), vs = list('v');
-    return `<div class="vh"><h1>YouTube y dinero</h1>${btn('video', 'Nuevo vídeo', '', 'pri')}</div><div class="stack"><div class="scroll" tabindex="0" aria-label="Vídeos por fase"><div class="kan">${STAGES.map((s, i) => { const xs = vs.filter(v => num(v.stage) === i).sort((a, b) => (b.date || '').localeCompare(a.date || '')); return `<section class="card"><div class="hd"><h2>${s}</h2><span>${xs.length}</span></div>${xs.map(v => `<div class="vid"><button class="link" data-a="video" data-id="${v.id}">${esc(v.title)}</button>${v.date ? `<span class="mut">${fmt(v.date, { day: 'numeric', month: 'short' })}</span>` : ''}<div class="row">${i ? btn('stage', '‹', `data-id="${v.id}" data-n="-1" aria-label="Volver a ${STAGES[i - 1]}"`, 'sq') : '<span></span>'}${i < 4 ? btn('stage', '›', `data-id="${v.id}" data-n="1" aria-label="Pasar a ${STAGES[i + 1]}"`, 'sq pri') : ''}</div></div>`).join('')}</section>`; }).join('')}</div></div>
-<div class="g3">${card('auto', 'Camino a la monetización', '', [['subs', 'Suscriptores', 1000], ['hours', 'Horas vistas en 12 meses', 4000]].map(([k, l, m]) => `<label class="lab"><span>${l}, de ${m.toLocaleString('es-ES')}</span><input id="yt${k}" type="number" min="0" inputmode="numeric" data-save="yt.${k}" value="${esc(c.yt[k] ?? '')}" placeholder="0">${bar(num(c.yt[k]) / m * 100)}</label>`).join('') + '<p class="mut">Con Shorts, en vez de las horas valen 10 millones de visitas en 90 días. Confirma los requisitos en YouTube Studio.</p>')}
-<section class="card two" id="mon"><div class="hd"><h2>Ingresos por mes</h2><span class="row">${btn('year', '‹', 'data-n="-1" aria-label="Año anterior"', 'sq')}<b>${year}</b>${btn('year', '›', 'data-n="1" aria-label="Año siguiente"', 'sq')}</span></div><div class="row wrap"><div class="t"><div class="big">${eur(sum(x => num(x.amount) > 0))}</div><span class="mut">ingresado</span></div><div class="t"><div class="big">${eur(-sum(x => num(x.amount) < 0))}</div><span class="mut">gastado</span></div></div><div class="bars">${mon.map((v, i) => `<div class="on" title="${eur(v)}"><i style="height:${v / mx * 76}%"></i>${'EFMAMJJASOND'[i]}</div>`).join('')}</div></section></div>
-<section class="card"><div class="hd"><h2>Movimientos de ${year}</h2>${btn('money', 'Añadir', '', 'pri')}</div>${ms.map(x => `<div class="row"><span class="mut">${fmt(x.date, { day: 'numeric', month: 'short' })}</span><button class="link t" data-a="money" data-id="${x.id}">${esc(x.note)}${x.yt ? ' <span class="mut">YouTube</span>' : ''}</button><b style="${num(x.amount) > 0 ? 'color:var(--or2)' : ''}">${eur(x.amount)}</b></div>`).join('') || '<p class="empty">Anota aquí lo que ganas y lo que gastas.</p>'}</section></div>`;
-  },
-
-  chino() {
-    const all = list('c'), q = due(), c = q[0], s = (draft.cq || '').toLowerCase();
-    return `<div class="vh"><h1>Chino</h1>${btn('word', 'Añadir palabra', '', 'pri')}</div><div class="g2"><section class="card flash ${c ? 'hot' : ''}">${c ? `<p class="mut">${q.length} por repasar</p><div class="han" lang="zh">${esc(c.zh)}</div>${flip ? `<p style="font-size:24px">${esc(c.py)}</p><p>${esc(c.es)}</p>${'speechSynthesis' in window ? btn('say', 'Escuchar', `data-t="${esc(c.zh)}"`) : ''}<div class="row wrap">${[['Otra vez', 0], ['Bien', 1], ['Fácil', 2]].map(([l, n]) => btn('grade', l, `data-id="${c.id}" data-n="${n}"`)).join('')}</div>` : btn('flip', 'Ver respuesta')}` : all.length ? '<h2>Repaso terminado por hoy</h2><p class="mut">Las palabras vuelven justo antes de que se te olviden.</p>' : `<h2>Tu primera baraja</h2><p class="mut">Añade tus palabras o empieza con 20 básicas.</p>${btn('basic', 'Añadir 20 palabras', '', 'pri')}`}</section>
-<section class="card"><div class="hd"><h2>Mis palabras</h2><span>${all.length} en total, ${all.filter(x => num(x.box) >= 4).length} dominadas</span></div><input id="cq" type="search" placeholder="Buscar" aria-label="Buscar palabra" data-search><div class="stack" style="max-height:420px;overflow:auto">${all.filter(x => (x.zh + x.py + x.es).toLowerCase().includes(s)).map(x => `<button class="link row" data-a="word" data-id="${x.id}" style="padding:4px"><b lang="zh" style="font-size:22px;width:84px">${esc(x.zh)}</b><span class="t">${esc(x.es)}<br><span class="mut">${esc(x.py)}</span></span></button>`).join('') || '<p class="empty">Sin palabras.</p>'}</div></section></div>`;
-  },
-
-  notas() {
-    const q = (draft.nq || '').toLowerCase(), all = list('n').sort((a, b) => num(b.at) - num(a.at)), xs = all.filter(x => ((x.title || '') + (x.body || '')).toLowerCase().includes(q)), n = S[note];
-    return `<div class="vh"><h1>Notas</h1>${btn('newnote', 'Nueva nota', '', 'pri')}</div><div class="g2"><section class="card"><input id="nq" type="search" placeholder="Buscar" aria-label="Buscar nota" data-search>${xs.map(x => `<button class="link" data-a="note" data-id="${x.id}" style="padding:6px"><b>${esc(x.title || 'Sin título')}</b><br><span class="mut">${esc((x.body || '').slice(0, 80))}</span></button>`).join('') || '<p class="empty">No hay notas.</p>'}</section><section class="card">${n ? `<input id="nt" data-save="note.title" value="${esc(n.title)}" placeholder="Título" aria-label="Título"><textarea id="nb" data-save="note.body" style="min-height:320px" placeholder="Escribe…" aria-label="Texto de la nota">${esc(n.body)}</textarea><div>${btn('delnote', 'Borrar nota', '', 'ghost')}</div>` : '<p class="empty">Elige una nota o crea una nueva.</p>'}</section></div>`;
+    const c = cfg(), t = today(), m0 = monday(t), up = list('d').filter(x => x.up);
+    return `<div class="vh"><h1>Mis canales</h1>${btn('channel', 'Añadir canal', '', 'pri')}</div><div class="chs">${c.channels.map(ch => { const ds = up.filter(x => x.up[ch.id]).map(x => x.id.slice(2)).sort(), on = !!day(t).up?.[ch.id], last = ds[ds.length - 1]; return `<section class="card ${on ? 'bub' : ''}"><div class="hd"><h2 style="font-size:20px">${esc(ch.name)}</h2>${btn('channel', '⋯', `data-id="${esc(ch.id)}" aria-label="Editar ${esc(ch.name)}"`, 'sq')}</div><button class="upl" data-a="up" data-id="${esc(ch.id)}" data-d="${t}" aria-pressed="${on}"><i class="orb" aria-hidden="true"></i><span>${on ? 'Vídeo subido hoy' : '¿Has subido vídeo hoy?'}</span></button><div class="wks">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = addDays(m0, i), y = !!day(d).up?.[ch.id]; return `<button data-a="up" data-id="${esc(ch.id)}" data-d="${d}" aria-pressed="${y}" ${d > t ? 'disabled' : ''} aria-label="${fmt(d, { weekday: 'long' })}: ${y ? 'subido' : 'sin vídeo'}"><i>${y ? '✓' : ''}</i>${DN[toDate(d).getDay()]}</button>`; }).join('')}</div><p class="mut">${ds.filter(d => d.startsWith(t.slice(0, 7))).length} este mes. ${last ? (last === t ? 'Último: hoy.' : `Último: ${fmt(last, { day: 'numeric', month: 'long' })}.`) : 'Todavía ninguno anotado.'}</p></section>`; }).join('') || `<section class="card"><p>Añade tus canales y marca cada día si has subido vídeo.</p><div>${btn('channel', 'Añadir mi primer canal', '', 'pri')}</div></section>`}</div>`;
   }
 };
 function weightChart(w) {
@@ -236,15 +243,18 @@ function listEdit(key, id, title, fields, fix = o => o) {
   form(old ? 'Editar ' + title : 'Nuevo ' + title, fields(old || {}), o => setCfg({ [key]: old ? cfg()[key].map(x => x.id === id ? { ...x, ...fix(o, x) } : x) : [...cfg()[key], { id: uid(), from: today(), ...fix(o, {}) }] }),
     old && (() => { const prev = clone(cfg()[key]); setCfg({ [key]: prev.filter(x => x.id !== id) }); draw(); toast(old.name + ' borrado', () => setCfg({ [key]: prev })); }));
 }
-const docEdit = (p, id, title, fields, fix = o => o) => { const old = S[id]; form((old ? 'Editar ' : 'Añadir ') + title, fields(old || {}), o => put(old ? id : `${p}-${uid()}`, { ...old, ...fix(o, old || {}) }), old && (() => remove(id, 'Elemento'))); };
-
-function addLines(text) {
+// Con "base" (Para mañana), lo que no lleve otra fecha pasa a ser prioridad de ese día.
+function addLines(text, base) {
   const xs = text.split('\n').filter(l => l.trim()).map(l => parseLine(l));
   if (!xs.length) return;
-  const ids = xs.map(x => { const id = 't-' + uid(); put(id, { ...x, done: false }); return id; });
-  const dated = xs.filter(x => x.date).length, one = xs[0];
+  const ids = xs.map(({ fixed, ...x }) => {
+    const id = 't-' + uid(), day = fixed ? x.date : base;
+    const p = base && !x.rep && (day === base || day === today());
+    put(id, { ...x, ...(p ? { date: day, ord: Math.max(-1, ...pri(day).map(q => q.ord)) + 1 } : {}), done: false }); return id;
+  });
+  const n = ids.filter(i => S[i].ord != null).length, one = S[ids[0]];
   draw();
-  toast(xs.length > 1 ? `${dated} en la agenda, ${xs.length - dated} sin fecha` : `${one.title}: ${one.rep ? 'cada ' + (one.rep.length === 7 ? 'día' : one.rep.map(i => DN[i]).join(', ')) : one.date ? fmt(one.date, { weekday: 'long', day: 'numeric', month: 'long' }) : 'sin fecha'}${one.time ? ' a las ' + one.time : ''}`, () => ids.forEach(i => put(i, null)));
+  toast(base && n ? `${n} en tus prioridades${ids.length > n ? `, ${ids.length - n} en la agenda` : ''}` : ids.length > 1 ? `${ids.length} cosas añadidas` : `${one.title}: ${one.rep ? 'cada ' + (one.rep.length === 7 ? 'día' : one.rep.map(i => DN[i]).join(', ')) : one.date ? fmt(one.date, { weekday: 'long', day: 'numeric', month: 'long' }) : 'sin fecha'}${one.time ? ' a las ' + one.time : ''}`, () => ids.forEach(i => put(i, null)));
 }
 function moveTask(id, d, to, time) {
   const t = S[id]; if (!t) return;
@@ -281,42 +291,35 @@ const A = {
   move: d => { cur = +d.n ? addDays(cur, +d.n) : today(); },
   week: d => { wk = +d.n ? addDays(wk, +d.n) : monday(today()); },
   year: d => { year += +d.n; },
-  inc: d => { const lim = { water: 30, sleep: 16, move: 600, pages: 1000 }; const v = num(day(cur)[d.k]); setDay({ [d.k]: clamp(d.k === 'sleep' && !v && +d.n > 0 ? 7 : v + +d.n, 0, lim[d.k]) }); },
+  inc: d => { const lim = { water: 30, sleep: 16, pages: 1000 }; const v = num(day(cur)[d.k]); setDay({ [d.k]: clamp(d.k === 'sleep' && !v && +d.n > 0 ? 7 : v + +d.n, 0, lim[d.k]) }); },
   rate: d => setDay({ [d.k]: day(cur)[d.k] === +d.n ? null : +d.n }),
   hab: d => { const h = { ...day(cur).hab }; h[d.id] ? delete h[d.id] : h[d.id] = 1; setDay({ hab: h }); },
-  top: d => { const x = [0, 1, 2].map(i => ({ ...day(cur).top?.[i] })); if (!x[d.i].t) return $('#top' + d.i)?.focus(), false; x[d.i].d = !x[d.i].d; setDay({ top: x }); },
   tdone: d => { const t = S[d.id]; if (t.rep?.length) { const o = { ...t.doneOn }; o[d.d] ? delete o[d.d] : o[d.d] = 1; patch(d.id, { doneOn: o }); } else patch(d.id, { done: !t.done }); },
-  dump: () => { const v = draft.dump || ''; delete draft.dump; addLines(v); },
+  dump: () => { const v = draft.dump || ''; delete draft.dump; addLines(v, addDays(cur, 1)); },
   len: d => { len = +d.n; },
   start: () => { try { ac ||= new AudioContext(); ac.resume(); } catch {} setTm({ cat, at: Date.now(), end: Date.now() + len * 60000 }); },
   stop: () => endFocus(),
   mic: () => { listening ? mic.stop() : mic.start().catch(e => { if (e?.code === 'not_granted') mic = null; listening = false; draw(); }); return false; },
   relapse: d => { const prev = clone(cfg().quits), q = prev.find(x => x.id === d.id); setCfg({ quits: prev.map(x => x.id === d.id ? { ...x, best: Math.max(num(x.best), diff(x.start, today())), start: today() } : x) }); toast(q.name + ': vuelta a empezar, sin drama', () => setCfg({ quits: prev })); },
   step: d => setCfg({ goals: cfg().goals.map(g => g.id === d.id ? { ...g, steps: g.steps.map((s, i) => i === +d.i ? { ...s, d: !s.d } : s) } : g) }),
-  stage: d => { const s = clamp(num(S[d.id].stage) + +d.n, 0, 4); patch(d.id, { stage: s, ...(s === 4 && !S[d.id].date ? { date: today() } : {}) }); },
-  flip: () => { flip = true; },
-  say: d => { const u = new SpeechSynthesisUtterance(d.t); u.lang = 'zh-CN'; u.rate = .8; speechSynthesis.speak(u); return false; },
-  grade: d => { const c = S[d.id], n = +d.n, box = n ? Math.min(6, num(c.box) + n) : 0; patch(d.id, { box, due: addDays(today(), n ? BOX[box] : 0) }); again = again.filter(x => x !== d.id); if (!n) again.push(d.id); flip = false; },
-  basic: () => BASIC.split(';').forEach((w, i) => { const [zh, py, es] = w.split('|'); put(`c-b${pad(i)}`, { zh, py, es, box: 0, due: today() }); }),
-  newnote: () => { note = 'n-' + uid(); put(note, { title: '', body: '', at: Date.now() }); setTimeout(() => $('#nt')?.focus()); },
-  note: d => { note = d.id; },
-  delnote: () => { const id = note; note = null; remove(id, 'Nota'); },
-  habit: d => { listEdit('habits', d.id, 'hábito', h => [{ k: 'name', label: 'Hábito', v: h.name, req: 1 }, { k: 'per', label: 'Frecuencia', type: 'select', v: h.per || 7, opts: [[7, 'Cada día'], ...[1, 2, 3, 4, 5, 6].map(n => [n, `${n} ${n === 1 ? 'vez' : 'veces'} por semana`])] }], o => ({ ...o, per: +o.per })); return false; },
+  month: d => { month = +d.n ? iso(new Date(+month.slice(0, 4), +month.slice(5) - 1 + +d.n, 1)).slice(0, 7) : today().slice(0, 7); },
+  only: d => { only = only === d.id ? null : d.id; },
+  open: d => { cur = d.d; location.hash = 'hoy'; return false; },
+  up: d => { const u = { ...day(d.d).up }; u[d.id] ? delete u[d.id] : u[d.id] = 1; patch('d-' + d.d, { up: u }); },
+  channel: d => { listEdit('channels', d.id, 'canal', c => [{ k: 'name', label: 'Nombre del canal', v: c.name, req: 1 }]); return false; },
+  habit: d => { listEdit('habits', d.id, 'hábito', h => [{ k: 'name', label: 'Hábito', v: h.name, req: 1 }, { k: 'per', label: 'Frecuencia', type: 'select', v: h.per || 7, opts: [[7, 'Cada día'], ...[1, 2, 3, 4, 5, 6].map(n => [n, `${n} ${n === 1 ? 'vez' : 'veces'} por semana`])] }, { k: 'c', label: 'Color en el calendario', type: 'select', v: h.c ?? Math.max(0, COLORS.findIndex((_, i) => !cfg().habits.some(x => x.c === i))), opts: COLORS.map((x, i) => [i, x[0]]) }], o => ({ ...o, per: +o.per, c: +o.c })); return false; },
   quit: d => { listEdit('quits', d.id, 'reto', q => [{ k: 'name', label: 'Quiero dejar de…', v: q.name, req: 1 }, { k: 'start', label: 'Desde', type: 'date', v: q.start || today(), req: 1 }]); return false; },
-  goal: d => { listEdit('goals', d.id, 'objetivo', g => [{ k: 'name', label: 'Objetivo', v: g.name, req: 1 }, { k: 'why', label: 'Por qué me importa', v: g.why }, { k: 'kind', label: 'Cómo se mide', type: 'select', v: g.kind || 'pasos', opts: [['pasos', 'Pasos completados'], ['peso', 'Peso'], ['dinero', 'Ingresos de YouTube en 2027']] }, { k: 'start', label: 'Peso inicial en kg, si mide peso', type: 'number', x: 'step="0.1" min="0"', v: g.start }, { k: 'target', label: 'Meta en kg o euros', type: 'number', x: 'step="0.1" min="0"', v: g.target }, { k: 'steps', label: 'Pasos, uno por línea', type: 'area', v: (g.steps || []).map(s => s.t).join('\n') }], (o, old) => ({ ...o, steps: o.steps.split('\n').map(s => s.trim()).filter(Boolean).map(t => ({ t, d: !!old.steps?.find(s => s.t === t)?.d })) })); return false; },
+  goal: d => { listEdit('goals', d.id, 'objetivo', g => [{ k: 'name', label: 'Objetivo', v: g.name, req: 1 }, { k: 'why', label: 'Por qué me importa', v: g.why }, { k: 'kind', label: 'Cómo se mide', type: 'select', v: g.kind || 'pasos', opts: [['pasos', 'Pasos completados'], ['peso', 'Peso']] }, { k: 'start', label: 'Peso inicial en kg, si mide peso', type: 'number', x: 'step="0.1" min="0"', v: g.start }, { k: 'target', label: 'Peso objetivo en kg, si mide peso', type: 'number', x: 'step="0.1" min="0"', v: g.target }, { k: 'steps', label: 'Pasos, uno por línea', type: 'area', v: (g.steps || []).map(s => s.t).join('\n') }], (o, old) => ({ ...o, steps: o.steps.split('\n').map(s => s.trim()).filter(Boolean).map(t => ({ t, d: !!old.steps?.find(s => s.t === t)?.d })) })); return false; },
   task: d => {
     const old = S[d.id], t = old || { date: d.d, time: d.time, dur: 60 }, rec = old?.rep?.length;
     form(old ? 'Editar tarea' : 'Nueva tarea', [{ k: 'title', label: 'Qué', v: t.title, req: 1 }, { k: 'date', label: rec ? 'Empieza el' : 'Día', type: 'date', v: t.date }, { k: 'time', label: 'Hora', type: 'time', v: t.time }, { k: 'dur', label: 'Minutos', type: 'number', x: 'min="5" max="1440"', v: t.dur || 60 }, { k: 'rep', label: 'Se repite cada', type: 'days', v: t.rep }],
-      o => put(old ? d.id : 't-' + uid(), { done: false, ...old, ...o, rep: o.rep.length ? o.rep : null, date: o.date || (o.rep.length || o.time ? today() : null), time: o.time || null, dur: o.dur || 60 }),
+      o => put(old ? d.id : 't-' + uid(), { done: false, ...old, ...o, rep: o.rep.length ? o.rep : null, date: o.date || (o.rep.length || o.time ? today() : null), time: o.time || null, dur: o.dur || 60, ...(d.p && !old ? { ord: Math.max(-1, ...pri(o.date || cur).map(q => q.ord)) + 1 } : {}) }),
       old && (() => remove(d.id, 'Tarea')), rec ? 'Borrar todas' : 'Borrar');
     return false;
   },
-  video: d => { docEdit('v', d.id, 'vídeo', v => [{ k: 'title', label: 'Título o idea', v: v.title, req: 1 }, { k: 'stage', label: 'Fase', type: 'select', v: v.stage || 0, opts: STAGES.map((s, i) => [i, s]) }, { k: 'date', label: 'Fecha de publicación', type: 'date', v: v.date }, { k: 'note', label: 'Gancho y notas', type: 'area', v: v.note }], o => ({ ...o, stage: +o.stage })); return false; },
-  money: d => { docEdit('m', d.id, 'movimiento', m => [{ k: 'note', label: 'Concepto', v: m.note, req: 1 }, { k: 'sign', label: 'Tipo', type: 'select', v: num(m.amount) < 0 ? -1 : 1, opts: [[1, 'Ingreso'], [-1, 'Gasto']] }, { k: 'amount', label: 'Euros', type: 'number', x: 'step="0.01" min="0" required', v: m.amount == null ? '' : Math.abs(num(m.amount)) }, { k: 'date', label: 'Fecha', type: 'date', v: m.date || today(), req: 1 }, { k: 'yt', label: 'Es de YouTube', type: 'check', v: m.yt ?? true }], ({ sign, ...o }) => ({ ...o, amount: num(o.amount) * +sign })); return false; },
-  word: d => { docEdit('c', d.id, 'palabra', c => [{ k: 'zh', label: 'En chino', v: c.zh, req: 1, x: 'lang="zh"' }, { k: 'py', label: 'Pinyin', v: c.py }, { k: 'es', label: 'Significado', v: c.es, req: 1 }], (o, c) => ({ box: 0, due: today(), ...c, ...o })); return false; },
   settings: () => {
     const c = cfg(), T = c.targets;
-    form('Ajustes', [{ k: 'name', label: 'Tu nombre', v: c.name }, { k: 'water', label: 'Vasos de agua al día', type: 'number', x: 'min="1" max="30" required', v: T.water }, { k: 'move', label: 'Minutos de movimiento', type: 'number', x: 'min="1" max="600" required', v: T.move }, { k: 'pages', label: 'Páginas al día', type: 'number', x: 'min="1" max="1000" required', v: T.pages }],
+    form('Ajustes', [{ k: 'name', label: 'Tu nombre', v: c.name }, { k: 'water', label: 'Vasos de agua al día', type: 'number', x: 'min="1" max="30" required', v: T.water }, { k: 'pages', label: 'Páginas al día', type: 'number', x: 'min="1" max="1000" required', v: T.pages }],
       ({ name, ...t }) => setCfg({ name, targets: { ...cfg().targets, ...t } }));
     const r = document.createElement('div'); r.className = 'row wrap'; r.innerHTML = `${dl ? '<button type="button" id="bk">Descargar copia</button>' : ''}<button type="button" id="rs">Restaurar copia</button>`;
     $('#dlg form').append(r);
@@ -331,7 +334,7 @@ $('#imp').onchange = async e => {
   const ok = Object.entries(o || {}).filter(([k, v]) => /^(cfg|[dtnvmcw]-[\w-]{1,60})$/.test(k) && v && typeof v === 'object' && !Array.isArray(v));
   if (!ok.length) return toast('Ese archivo no es una copia válida');
   const prev = clone(S); $('#dlg').close();
-  ok.forEach(([k, v]) => put(k, v)); draw();
+  ok.forEach(([k, v]) => put(k, v)); upgrade(); draw();
   toast(`${ok.length} elementos restaurados`, () => ok.forEach(([k]) => put(k, prev[k] ?? null)));
 };
 
@@ -340,6 +343,7 @@ let dragged = false;
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-a]');
   if (dragged) { dragged = false; return; }
+  if (e.target.closest('[data-sort]')) return;
   if (b) { if (!ready) return; if (A[b.dataset.a](b.dataset) !== false) draw(); return; }
   const c = e.target.closest('.col');
   if (c && ready) { const m = Math.floor((e.clientY - c.getBoundingClientRect().top) / 24) * 30 + +c.dataset.h0 * 60; A.task({ d: c.dataset.col, time: `${pad(Math.floor(m / 60))}:${pad(m % 60)}` }); }
@@ -350,18 +354,15 @@ document.addEventListener('submit', e => { if (e.target.dataset.f === 'quick') {
 const wait = {};
 function saveField(path, v, ctx) {
   const [a, b] = path.split('.'), D = 'd-' + ctx.cur;
-  if (a === 'top') { const x = [0, 1, 2].map(i => ({ ...S[D]?.top?.[i] })); x[b].t = v; if (!v) x[b].d = false; patch(D, { top: x }); }
-  else if (a === 'line') patch(D, { line: v });
+  if (a === 'line') patch(D, { line: v });
   else if (a === 'weight') patch(D, { weight: +v >= 20 && +v <= 400 ? +v : null });
   else if (a === 'cfg') setCfg({ [b]: v });
-  else if (a === 'yt') setCfg({ yt: { ...cfg().yt, [b]: v === '' ? '' : Math.max(0, num(v)) } });
   else if (a === 'week') patch('w-' + ctx.wk, { [b]: v });
-  else if (a === 'note' && S[ctx.note]) patch(ctx.note, { [b]: v, at: Date.now() });
 }
 const commit = k => { const w = wait[k]; if (!w) return; clearTimeout(w.t); delete wait[k]; saveField(w.path, w.v, w.ctx); };
 document.addEventListener('input', e => {
   const x = e.target;
-  if (x.dataset.save) { const k = x.id; if (wait[k]) clearTimeout(wait[k].t); wait[k] = { path: x.dataset.save, v: x.value, ctx: { cur, wk, note }, t: setTimeout(() => commit(k), 900) }; }
+  if (x.dataset.save) { const k = x.id; if (wait[k]) clearTimeout(wait[k].t); wait[k] = { path: x.dataset.save, v: x.value, ctx: { cur, wk }, t: setTimeout(() => commit(k), 900) }; }
   else if (x.dataset.wheel) { x.nextElementSibling.textContent = x.value; }
   else if (x.id === 'fcat') cat = x.value;
   else if ($('#app').contains(x) && x.id) { draft[x.id] = x.value; if ('search' in x.dataset) draw(); }
@@ -401,16 +402,34 @@ document.addEventListener('pointerdown', e => {
   };
   addEventListener('pointermove', mv); addEventListener('pointerup', end); addEventListener('pointercancel', end);
 });
-const route = () => { const h = location.hash.slice(1); view = VIEWS[h] ? h : 'hoy'; flip = false; if (ready) draw(); };
+// Ordenar prioridades: arrastrando el asa o con las flechas del teclado.
+const saveOrder = box => { [...box.children].forEach((e, i) => { if (S[e.dataset.id] && S[e.dataset.id].ord !== i) patch(e.dataset.id, { ord: i }); }); draw(); };
+document.addEventListener('pointerdown', e => {
+  const g = e.target.closest('[data-sort]'); if (!g || e.button || !ready) return;
+  const row = g.closest('.pr'), box = row.parentElement; row.classList.add('lift');
+  const mv = ev => {
+    const o = [...box.children].find(x => x !== row && ev.clientY > x.getBoundingClientRect().top && ev.clientY < x.getBoundingClientRect().bottom); if (!o) return;
+    const r = o.getBoundingClientRect(), after = ev.clientY > r.top + r.height / 2;
+    if (after ? o.nextSibling !== row : o.previousSibling !== row) box.insertBefore(row, after ? o.nextSibling : o);
+  };
+  const end = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); row.classList.remove('lift'); saveOrder(box); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+});
+document.addEventListener('keydown', e => {
+  const g = e.target.closest?.('[data-sort]'); if (!g || !/^Arrow(Up|Down)$/.test(e.key)) return;
+  e.preventDefault(); const row = g.closest('.pr'), id = g.dataset.sort, o = e.key === 'ArrowUp' ? row.previousSibling : row.nextSibling; if (!o) return;
+  row.parentElement.insertBefore(row, e.key === 'ArrowUp' ? o : o.nextSibling); saveOrder(row.parentElement); document.querySelector(`[data-sort="${id}"]`)?.focus();
+});
+const route = () => { const h = location.hash.slice(1); view = VIEWS[h] ? h : 'hoy'; if (ready) draw(); };
 addEventListener('hashchange', () => { Object.keys(wait).forEach(commit); route(); scrollTo(0, 0); });
 
 /* ---------- arranque ---------- */
 let mic = null, listening = false, dl = null;
-const hot = window.claude?.hot, snap = () => hot?.snapshot?.(() => ({ draft, cur, wk, note, view }));
+const hot = window.claude?.hot, snap = () => hot?.snapshot?.(() => ({ draft, cur, wk, view }));
 function start(prev) {
-  if (prev?.draft) { Object.assign(draft, prev.draft); cur = prev.cur || cur; wk = prev.wk || wk; note = prev.note || null; }
+  if (prev?.draft) { Object.assign(draft, prev.draft); cur = prev.cur || cur; wk = prev.wk || wk; }
   route(); draw(); $('#app').inert = true;
-  const go = () => { if (ready) return; ready = true; $('#app').inert = false; $('#msg').textContent = ''; draw(); };
+  const go = () => { if (ready) return; ready = true; upgrade(); $('#app').inert = false; $('#msg').textContent = ''; draw(); };
   const slow = setTimeout(() => { if (!ready) $('#msg').textContent = 'Está tardando en cargar tus datos. Comprueba la conexión; en cuanto lleguen podrás escribir.'; }, 10000);
   const use = n => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
   use('db').then(db => {

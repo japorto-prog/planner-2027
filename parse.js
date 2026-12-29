@@ -71,11 +71,12 @@ function parseLine(line, now = new Date()) {
       date = addDays(today, k);
     }
   }
+  const fixed = !!date; // la fecha estaba escrita, no deducida de la hora
   if (rep) date = today;
   else if (time && !date) date = time > `${pad(now.getHours())}:${pad(now.getMinutes())}` ? today : addDays(today, 1);
 
   let title = raw.replace(/\s+/g, ' ').replace(/^[\s,.-]+|[\s,.-]+$/g, '').replace(/(?:\s+(?:a|el|de|los|y|para))+$/i, '') || original;
   title = title[0].toUpperCase() + title.slice(1);
-  return { title, date, time, dur, rep };
+  return { title, date, time, dur, rep, fixed };
 }
 if (typeof module !== 'undefined') module.exports = { parseLine, addDays, iso };

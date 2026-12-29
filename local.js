@@ -39,5 +39,8 @@ addEventListener('beforeinstallprompt', e => {
 });
 addEventListener('appinstalled', () => { box.hidden = true; offerData(); });
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) {
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => show('Hay una versión nueva del planner.', 'Actualizar', () => location.reload()));
+  navigator.serviceWorker.register('sw.js');
+}
 }
