@@ -1,5 +1,5 @@
 // Al cambiar cualquier archivo, subir el número para que los móviles se actualicen.
-const V = 'planner-2027-v2', FONTS = 'planner-2027-fonts';
+const V = 'planner-2027-v3', FONTS = 'planner-2027-fonts';
 const FILES = ['./', 'index.html', 'app.js', 'parse.js', 'local.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => skipWaiting())));
 addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('planner-2027-') && k !== V && k !== FONTS).map(k => caches.delete(k)))).then(() => clients.claim())));
